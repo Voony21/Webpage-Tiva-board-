@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Sensor Monitor – Temp / Humidity / Gas</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Chart.js from CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f4f6fb;
+      margin: 0;
+      padding: 20px;
+    }
+    h1 {
+      text-align: center;
+      margin-bottom: 10px;
+    }
+    .subtitle {
+      text-align: center;
+      color: #555;
+      margin-bottom: 20px;
+      font-size: 14px;
+    }
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+    .cards {
+      display: flex;
+      gap: 15px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .card {
+      flex: 1;
+      min-width: 200px;
+      background: #fff;
+      border-radius: 8px;
+      padding: 15px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+    }
+    .card-title {
+      font-size: 13px;
+      text-transform: uppercase;
+      color: #777;
+      margin-bottom: 8px;
+    }
+    .card-value {
+      font-size: 26px;
+      font-weight: bold;
+    }
+    .card-unit {
+      font-size: 14px;
+      color: #777;
+      margin-left: 5px;
+    }
+    .timestamp {
+      font-size: 12px;
+      color: #777;
+      margin-top: 6px;
+    }
+    .chart-container {
+      background: #fff;
+      border-radius: 8px;
+      padding: 15px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+      margin-bottom: 20px;
+    }
+    .table-container {
+      background: #fff;
+      border-radius: 8px;
+      padding: 15px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+      margin-bottom: 20px;
+      max-height: 300px;
+      overflow-y: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      padding: 6px 8px;
+      border-bottom: 1px solid #eee;
+      text-align: left;
+    }
+    th {
+      background: #f7f7f7;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    .status {
+      margin-bottom: 10px;
+      font-size: 13px;
+      color: #555;
+    }
+    .status span {
+      font-weight: bold;
+    }
+    .status.ok {
+      color: #2d8a34;
+    }
+    .status.error {
+      color: #b02a37;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>ECO TECH</h1>
+    <h2 align="center">Environment Sensor Monitor</h2>
+    <div class="subtitle">
+      Temperature, Humidity, and Gas Sensor Readings – Live Updates
+    </div>
+
+    <!-- Status -->
+    <div id="status" class="status">Status: <span>Initializing…</span></div>
+
+    <!-- Summary cards -->
+    <div class="cards">
+      <div class="card">
+        <div class="card-title">Temperature</div>
+        <div>
+          <span id="temp-value" class="card-value">--</span>
+          <span class="card-unit">°C</span>
+        </div>
+        <div class="timestamp" id="temp-time"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Humidity</div>
+        <div>
+          <span id="hum-value" class="card-value">--</span>
+          <span class="card-unit">%</span>
+        </div>
+        <div class="timestamp" id="hum-time"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Gas Level</div>
+        <div>
+          <span id="gas-value" class="card-value">--</span>
+          <span class="card-unit">ppm</span>
+        </div>
+        <div class="timestamp" id="gas-time"></div>
+      </div>
+    </div>
+
+    <!-- Chart -->
+    <div class="chart-container">
+      <canvas id="sensorChart" height="120"></canvas>
+    </div>
+
+    <!-- History Table -->
+    <div class="table-container">
+      <h3>Reading History</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Temperature (°C)</th>
+            <th>Humidity (%)</th>
+            <th>Gas (ppm)</th>
+          </tr>
+        </thead>
+        <tbody id="history-body">
+          <!-- Rows will be added here -->
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    // ===============================
+    // CONFIG – change this to your API
+    // ===============================
+    const API_URL = "http://localhost:5000/sensor"; 
+    const REFRESH_INTERVAL_MS = 5000; // 5 seconds
+
+    // ===============================
+    // DOM Elements
+    // ===============================
+    const tempValueEl = document.getElementById("temp-value");
+    const humValueEl = document.getElementById("hum-value");
+    const gasValueEl = document.getElementById("gas-value");
+
+    const tempTimeEl = document.getElementById("temp-time");
+    const humTimeEl = document.getElementById("hum-time");
+    const gasTimeEl = document.getElementById("gas-time");
+
+    const statusEl = document.getElementById("status");
+    const historyBodyEl = document.getElementById("history-body");
+
+    // ===============================
+    // Chart.js Setup
+    // ===============================
+    const ctx = document.getElementById("sensorChart").getContext("2d");
+    const sensorChart = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: [], // timestamps
+        datasets: [
+          {
+            label: "Temperature (°C)",
+            data: [],
+            borderWidth: 2,
+            fill: false,
+            tension: 0.2
+          },
+          {
+            label: "Humidity (%)",
+            data: [],
+            borderWidth: 2,
+            fill: false,
+            tension: 0.2
+          },
+          {
+            label: "Gas (ppm)",
+            data: [],
+            borderWidth: 2,
+            fill: false,
+            tension: 0.2
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: {
+            title: { display: true, text: "Time" }
+          },
+          y: {
+            title: { display: true, text: "Value" }
+          }
+        }
+      }
+    });
+
+    // ===============================
+    // Helper: format time
+    // ===============================
+    function formatTime(ts) {
+      const d = new Date(ts);
+      if (isNaN(d)) return ts;
+      return d.toLocaleTimeString();
+    }
+
+    // ===============================
+    // Update UI with new reading
+    // ===============================
+    function updateUI(reading) {
+      const ts = reading.timestamp || new Date().toISOString();
+
+      // Update summary cards
+      tempValueEl.textContent = reading.temperature.toFixed(1);
+      humValueEl.textContent = reading.humidity.toFixed(1);
+      gasValueEl.textContent = reading.gas.toFixed(0);
+
+      const timeText = "Updated at " + formatTime(ts);
+      tempTimeEl.textContent = timeText;
+      humTimeEl.textContent = timeText;
+      gasTimeEl.textContent = timeText;
+
+      // Update history table (prepend row)
+      const row = document.createElement("tr");
+      row.innerHTML = `
+        <td>${formatTime(ts)}</td>
+        <td>${reading.temperature.toFixed(1)}</td>
+        <td>${reading.humidity.toFixed(1)}</td>
+        <td>${reading.gas.toFixed(0)}</td>
+      `;
+      historyBodyEl.prepend(row);
+
+      // Keep only last 50 rows
+      while (historyBodyEl.rows.length > 50) {
+        historyBodyEl.deleteRow(historyBodyEl.rows.length - 1);
+      }
+
+      // Update chart
+      const labels = sensorChart.data.labels;
+      const tData = sensorChart.data.datasets[0].data;
+      const hData = sensorChart.data.datasets[1].data;
+      const gData = sensorChart.data.datasets[2].data;
+
+      labels.push(formatTime(ts));
+      tData.push(reading.temperature);
+      hData.push(reading.humidity);
+      gData.push(reading.gas);
+
+      // Keep only last 50 points
+      const maxPoints = 50;
+      if (labels.length > maxPoints) {
+        labels.shift();
+        tData.shift();
+        hData.shift();
+        gData.shift();
+      }
+
+      sensorChart.update();
+    }
+
+    // ===============================
+    // Fetch sensor data from API
+    // ===============================
+    async function fetchSensorData() {
+      try {
+        const response = await fetch(API_URL);
+        if (!response.ok) {
+          throw new Error("HTTP " + response.status);
+        }
+        const data = await response.json();
+
+        // Expected data keys: temperature, humidity, gas, timestamp (optional)
+        if (
+          typeof data.temperature !== "number" ||
+          typeof data.humidity !== "number" ||
+          typeof data.gas !== "number"
+        ) {
+          throw new Error("Invalid JSON structure");
+        }
+
+        updateUI(data);
+
+        statusEl.className = "status ok";
+        statusEl.innerHTML = 'Status: <span>Connected ✔</span>';
+      } catch (err) {
+        console.error(err);
+        statusEl.className = "status error";
+        statusEl.innerHTML =
+          'Status: <span>Error – cannot read from sensor API (' +
+          err.message +
+          ")</span>";
+      }
+    }
+
+    // ===============================
+    // Start polling
+    // ===============================
+    fetchSensorData(); // first call immediately
+    setInterval(fetchSensorData, REFRESH_INTERVAL_MS);
+  </script>
+</body>
+</html>
